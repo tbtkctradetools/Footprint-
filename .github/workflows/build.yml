@@ -1,0 +1,64 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find and extract project zip (any name, any folder)
+        run: |
+          set -e
+          PROJECT_DIR=""
+          # 1) already-extracted project somewhere in the repo
+          S=$(find "$GITHUB_WORKSPACE" -name settings.gradle -not -path '*/.git/*' | head -n 1 || true)
+          if [ -n "$S" ]; then
+            PROJECT_DIR=$(dirname "$S")
+          fi
+          # 2) otherwise look through every zip in the repo
+          if [ -z "$PROJECT_DIR" ]; then
+            mkdir -p /tmp/proj
+            i=0
+            while IFS= read -r Z; do
+              i=$((i+1))
+              D="/tmp/proj/p$i"
+              mkdir -p "$D"
+              unzip -q -o "$Z" -d "$D" || continue
+              S=$(find "$D" -name settings.gradle | head -n 1 || true)
+              if [ -n "$S" ]; then
+                PROJECT_DIR=$(dirname "$S")
+                break
+              fi
+            done < <(find "$GITHUB_WORKSPACE" -iname '*.zip' -not -path '*/.git/*')
+          fi
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "No project zip or settings.gradle found in repo" >&2
+            exit 1
+          fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project dir: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.2'
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
